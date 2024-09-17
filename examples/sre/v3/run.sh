@@ -19,8 +19,8 @@
 #  9. Cosine scoring with same embedding processing as above.
 # 10. Summarization of results.
 
-stage=1
-stop_stage=1
+stage=3
+stop_stage=3
 
 data=data
 data_type="shard"  # shard/raw
@@ -123,23 +123,24 @@ if [ ${stage} -le 1 ] && [ ${stop_stage} -ge 1 ]; then
   cts_superset_dir=/mnt/matylda2/data/LDC/LDC2021E08_SRE-CTS-Superset/
 
   # VoxCeleb
-  voxceleb_dir="/mnt/matylda6/rohdin/expts/wespeaker/wespeaker/examples/voxceleb/v2/data/"
-
+  voxceleb_dir="-" # Set this to "-" means it will not be included in the training.  "/mnt/matylda6/rohdin/expts/wespeaker/wespeaker/examples/voxceleb/v2/data/"
+                   # Note providing it means it will be prepared.
   # This script is based on ../v2/local/prepare_data.sh
   # Copies SRE16 relevant files, extracts VAD for all files, does some pruning of the training set.
-  ./local/prepare_data.sh --stage 1 --stop_stage 10 --data ${data} \
+  ./local/prepare_data.sh --stage 7 --stop_stage 7 --data ${data} \
                           --sre16_unlab_dir ${sre16_unlab_dir} --sre16_evalset_dir ${sre16_evalset_dir} --sre16_evalset_keys ${sre16_evalset_keys} \
                           --sre18_devset_dir ${sre18_devset_dir} --sre18_evalset_dir ${sre18_evalset_dir} --sre18_evalset_keys ${sre18_evalset_keys} \
                           --sre21_devset_dir ${sre21_devset_dir} --sre21_evalset_dir ${sre21_evalset_dir} --sre21_evalset_keys ${sre21_evalset_keys} \
-                          --cts_superset_dir ${cts_superset_dir} --voxceleb_dir ${voxceleb_dir}
+                          --cts_superset_dir ${cts_superset_dir} --voxceleb_dir ${voxceleb_dir} --vad_method energy
 fi
 
+train_set=cts
 
 if [ ${stage} -le 2 ] && [ ${stop_stage} -ge 2 ]; then
 
-  true && {
+  false && {
       echo "Convert train data to ${data_type}..."
-      for dset in cts_vox; do
+      for dset in ${train_set}; do
           python tools/make_shard_list.py --num_utts_per_shard 1000 \
               --num_threads 12 \
               --prefix shards \
@@ -150,7 +151,7 @@ if [ ${stage} -le 2 ] && [ ${stop_stage} -ge 2 ]; then
       done
   }
 
-  true && {
+  false && {
       echo "Convert data for PLDA backend training and evaluation to raw format..."
       if [ $aug_plda_data = 0 ];then
           sre_plda_data=cts
@@ -177,7 +178,12 @@ if [ ${stage} -le 2 ] && [ ${stop_stage} -ge 2 ]; then
 
   true && {
       # Convert all musan and rirs data to LMDB if they don't already exist.
-      for x in rirs musan;do
+      # Need to remove data not allowd according to SRE24 rules
+      #cp -r data/musan data/musan_org
+      #rm -r data/musan
+      #mkdir data/musan
+      #grep -v "^music" data/musan_org/wav.scp | grep -v "^speech/"  > data/musan/wav.scp
+      for x in musan;do
           if [ ! -d $data/$x/lmdb ];then
               python tools/make_lmdb.py ${data}/$x/wav.scp ${data}/$x/lmdb
           fi
@@ -202,8 +208,8 @@ if [ ${stage} -le 3 ] && [ ${stop_stage} -ge 3 ]; then
       --gpus $gpus \
       --num_avg ${num_avg} \
       --data_type "${data_type}" \
-      --train_data ${data}/cts_vox/${data_type}.list \
-      --train_label ${data}/cts_vox/utt2spk \
+      --train_data ${data}/${train_set}/${data_type}.list \
+      --train_label ${data}/${train_set}/utt2spk \
       --reverb_data ${data}/rirs/lmdb \
       --noise_data ${data}/musan/lmdb \
       ${checkpoint:+--checkpoint $checkpoint}

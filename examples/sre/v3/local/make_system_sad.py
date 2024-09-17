@@ -14,8 +14,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-
 import os
+
 os.environ["OMP_NUM_THREADS"] = "1"
 os.environ["OPENBLAS_NUM_THREADS"] = "1"
 os.environ["MKL_NUM_THREADS"] = "1"
@@ -33,23 +33,31 @@ import subprocess
 
 import torch
 
+from wespeaker.utils.energy_vad import vad as e_vad
+
 
 def get_args():
     parser = argparse.ArgumentParser(description='')
-    parser.add_argument('--repo-path', required=True,
+    parser.add_argument('--repo-path',
+                        required=True,
                         help='VAD model repo path')
     parser.add_argument('--scp', required=True, help='wav scp')
-    parser.add_argument('--min-duration', required=True,
-                        type=float, help='min duration')
+    parser.add_argument('--min-duration',
+                        required=True,
+                        type=float,
+                        help='min duration')
+    parser.add_argument('--method',
+                        required=False,
+                        type=str,
+                        default="silero",
+                        help='Method for VAD')
     args = parser.parse_args()
 
     return args
 
 
 @functools.lru_cache(maxsize=1)
-def load_wav(
-    wav_rxfilename,
-):
+def load_wav(wav_rxfilename, ):
     """ This function reads audio file and return data in pytorch tensor.
         "lru_cache" holds recently loaded audio so that can be called
         many times on the same audio file.
@@ -58,7 +66,8 @@ def load_wav(
     """
     if wav_rxfilename.endswith('|'):
         # input piped command
-        p = subprocess.Popen(wav_rxfilename[:-1], shell=True,
+        p = subprocess.Popen(wav_rxfilename[:-1],
+                             shell=True,
                              stdout=subprocess.PIPE)
         data, samplerate = torchaudio.load(io.BytesIO(p.stdout.read()))
     elif wav_rxfilename == '-':
@@ -83,8 +92,11 @@ def read_scp(scp):
     return utt_wav_pair
 
 
-def silero_vad(utt_wav_pair, repo_path, min_duration,
-               sampling_rate=8000, threshold=0.25):
+def silero_vad(utt_wav_pair,
+               repo_path,
+               min_duration,
+               sampling_rate=8000,
+               threshold=0.25):
 
     def module_from_file(module_name, file_path):
         spec = importlib.util.spec_from_file_location(module_name, file_path)
@@ -107,8 +119,7 @@ def silero_vad(utt_wav_pair, repo_path, min_duration,
     ({} instead of {})".format(wav_f, sr, sampling_rate)
 
     speech_timestamps = utils_vad.get_speech_timestamps(
-        wav, model, sampling_rate=sampling_rate,
-        threshold=threshold)
+        wav, model, sampling_rate=sampling_rate, threshold=threshold)
 
     vad_result = ""
     for item in speech_timestamps:
@@ -121,13 +132,51 @@ def silero_vad(utt_wav_pair, repo_path, min_duration,
     return vad_result
 
 
+def energy_vad(utt_wav_pair, min_duration, sampling_rate=8000, threshold=0.25):
+
+    utt, wav = utt_wav_pair
+
+    wav_f = wav
+
+    wav, sr = load_wav(wav)
+    assert sr == sampling_rate, "Audio file {} has wrong sampling rate \
+    ({} instead of {})".format(wav_f, sr, sampling_rate)
+
+    wav = wav.detach().numpy()
+
+    speech_timestamps = e_vad(wav,
+                              samplerate=sampling_rate,
+                              dither_type="N",
+                              dither_value=1,
+                              vad_energy_threshold=5.5,
+                              vad_energy_mean_scale=0.5,
+                              vad_frames_context=2,
+                              vad_proportion_threshold=0.12)
+
+    vad_result = ""
+    for item in speech_timestamps:
+        begin = item['start']  # Already in seconds
+        end = item['end']  # -"-
+        if end - begin >= min_duration:
+            vad_result += "{}-{:08d}-{:08d} {} {:.3f} {:.3f}\n".format(
+                utt, int(begin * 1000), int(end * 1000), utt, begin, end)
+
+    return vad_result
+
+
 def main():
     args = get_args()
 
+    if args.method == "silero":
+        vad = functools.partial(silero_vad,
+                                repo_path=args.repo_path,
+                                min_duration=args.min_duration)
+    elif args.method == "energy":
+        vad = functools.partial(energy_vad, min_duration=args.min_duration)
+    else:
+        print("ERROR: Wrong VAD method {}".format(args.method))
+        sys.exit(-1)
 
-    vad = functools.partial(silero_vad,
-                            repo_path=args.repo_path,
-                            min_duration=args.min_duration)
     utt_wav_pair_list = read_scp(args.scp)
     # with concurrent.futures.ProcessPoolExecutor() as executor:
     #    print(''.join(executor.map(vad, utt_wav_pair_list)), end='')
@@ -135,8 +184,10 @@ def main():
     # (e.g. 10000). Splitting like this also has the consequence that the VAD
     # is printed after processing n files instead of after processing all files.
     n = 10000
-    utt_wav_pair_list_of_list = [utt_wav_pair_list[i * n:(i + 1) * n]
-                                 for i in range((len(utt_wav_pair_list) + n - 1) // n)]
+    utt_wav_pair_list_of_list = [
+        utt_wav_pair_list[i * n:(i + 1) * n]
+        for i in range((len(utt_wav_pair_list) + n - 1) // n)
+    ]
     for lol in utt_wav_pair_list_of_list:
         with concurrent.futures.ProcessPoolExecutor() as executor:
             print(''.join(executor.map(vad, lol)), end='')

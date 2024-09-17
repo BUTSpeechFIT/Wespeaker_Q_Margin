@@ -36,6 +36,8 @@ sre21_evalset_keys=""
 cts_superset_dir=""
 ###
 voxceleb_dir=""
+###
+vad_method="silero"
 
 compute_total_utterance_duration=true # Whether to compute the total utterance duration, i.e., including no speech parts
                                       # Can be used as an addition filtering requirement. Currently only supported for
@@ -44,6 +46,11 @@ compute_vad_for_voxceleb=true
 include_voxceleb_vad_in_train_data=true # If false, only CTS vad will be inluded which means that VAD will not be applied for VoxCeleb during training.
 
 . tools/parse_options.sh || exit 1
+
+
+[[ $voxceleb_dir == "-" ]] && vox_gsmfr="" || vox_gsmfr="vox_gsmfr"
+echo $vox_gsmfr
+
 
 if [ ${stage} -le 1 ] && [ ${stop_stage} -ge 1 ]; then
     mkdir -p external_tools
@@ -79,6 +86,10 @@ if [ ${stage} -le 4 ] && [ ${stop_stage} -ge 4 ]; then
     local/prepare_sre21.sh --stage 1 --stop_stage 1 --sre21_dev_dir $sre21_devset_dir --sre21_eval_dir $sre21_evalset_dir --sre21_eval_keys_file $sre21_evalset_keys --data_dir $data/sre21
 fi
 
+### SRE24
+# Add Anya's preparation script here later. For now, this data has been copied to
+# data/sre24
+
 
 ### CTS
 if [ ${stage} -le 5 ] && [ ${stop_stage} -ge 5 ]; then
@@ -101,62 +112,73 @@ fi
 # https://www.robots.ox.ac.uk/~vgg/publications/2019/Nagrani19/nagrani19.pdf, Table 4.)
 if [ ${stage} -le 6 ] && [ ${stop_stage} -ge 6 ]; then
 
-    echo "Preparing VoxCeleb"
-    if [[ $voxceleb_dir == "" ]];then
+    if [[ $voxceleb_dir == "-" ]];then
+            echo "Preparing rirs and Musan"
+            local/download_and_prep_rirs_musan.sh --stage 1 --stop_stage 3 --data ${data}
+    else
         echo "Preparing Voxceleb, rirs and Musan"
-        voxceleb_dir=${data}_vox
-        mkdir ${voxceleb_dir}
-        local/prepare_vox.sh --stage 1 --stop_stage 4 --data ${data}_vox
-    fi
-
-    if [[ ! -d $voxceleb_dir/vox1  ||  ! -d $voxceleb_dir/vox2_dev ]];then
-        echo "ERROR: Problem with Voxceleb data directory."
-        exit 1
-    fi
-
-    # Downsample VoxCeleb and apply GSM. We create a new wav.scp with this command in the
-    # extraction chain rather than creating the new wav files explicitly.
-    sox_command='-t gsm -r 8000 - | sox -t gsm -r 8000 - -t wav -r 8000 -c 1 -e signed-integer -'
-    for dset in vox1 vox2_dev;do
-        tools/copy_data_dir.sh $voxceleb_dir/$dset $data/${dset}_gsmfr
-        awk -v sc="$sox_command" '{print $1 " sox " $2 " " sc " |" }' $voxceleb_dir/$dset/wav.scp > $data/${dset}_gsmfr/wav.scp
-    done
-
-    # Combine all Voxceleb data
-    tools/combine_data.sh data/vox_gsmfr data/vox1_gsmfr/ data/vox2_dev_gsmfr/
-
-    # Copy rirs and musan from voxceleb. We don't need to downsample as this will be
-    # done on-the-fly. If the direcotires already contain the data in lmdb format
-    # we just link it. Otherwise we copy it and let later stages create the lmdb
-    # format data here. Since we don't want to affect the original data.
-    for x in rirs musan;do
-        if [ -d $voxceleb_dir/$x/lmdb ];then
-            ln -s $voxceleb_dir/$x $data/
-        else
-            mkdir $data/$x
-            cp -r $voxceleb_dir/$x/wav.scp $data/$x/wav.scp
+        if [[ $voxceleb_dir == "" ]];then   # IMPORTANT !!!!!!!!!! == "" (empty string) will not work. Need to be fixed in future.
+            voxceleb_dir=${data}_vox
+            mkdir ${voxceleb_dir}
+            local/prepare_vox.sh --stage 1 --stop_stage 4 --data ${data}_vox
         fi
-    done
 
+        if [[ ! -d $voxceleb_dir/vox1  ||  ! -d $voxceleb_dir/vox2_dev ]];then
+            echo "ERROR: Problem with Voxceleb data directory."
+            exit 1
+        fi
+
+        # Downsample VoxCeleb and apply GSM. We create a new wav.scp with this command in the
+        # extraction chain rather than creating the new wav files explicitly.
+        sox_command='-t gsm -r 8000 - | sox -t gsm -r 8000 - -t wav -r 8000 -c 1 -e signed-integer -'
+        for dset in vox1 vox2_dev;do
+            tools/copy_data_dir.sh $voxceleb_dir/$dset $data/${dset}_gsmfr
+            awk -v sc="$sox_command" '{print $1 " sox " $2 " " sc " |" }' $voxceleb_dir/$dset/wav.scp > $data/${dset}_gsmfr/wav.scp
+        done
+
+        # Combine all Voxceleb data
+        tools/combine_data.sh data/vox_gsmfr data/vox1_gsmfr/ data/vox2_dev_gsmfr/
+
+        # Copy rirs and musan from voxceleb. We don't need to downsample as this will be
+        # done on-the-fly. If the direcotires already contain the data in lmdb format
+        # we just link it. Otherwise we copy it and let later stages create the lmdb
+        # format data here. Since we don't want to affect the original data.
+        for x in rirs musan;do
+            if [ -d $voxceleb_dir/$x/lmdb ];then
+                ln -s $voxceleb_dir/$x $data/
+            else
+                mkdir $data/$x
+                cp -r $voxceleb_dir/$x/wav.scp $data/$x/wav.scp
+            fi
+        done
+    fi
 fi
 
 
 if [ ${stage} -le 7 ] && [ ${stop_stage} -ge 7 ]; then
 
+
     echo "Get vad segmentation for dataset."
+    #[[ $voxceleb_dir == "-" ]] && vox_gsmfr="" || vox_gsmfr="vox_gsmfr"
+    #echo $vox_gsmfr
+    echo $vad_method
+
     true && {
         # Set VAD min duration
         min_duration=0.25
-        for dset in vox_gsmfr cts sre18/dev/test sre18/dev/enrollment sre18/dev/unlabeled sre18/eval/test sre18/eval/enrollment sre21/dev/test sre21/dev/enrollment sre21/eval/test sre21/eval/enrollment sre16_major sre16/eval/enrollment sre16/eval/test; do
+        for dset in ${vox_gsmfr} cts sre18/dev/test sre18/dev/enrollment sre18/dev/unlabeled sre18/eval/test sre18/eval/enrollment sre21/dev/test sre21/dev/enrollment sre21/eval/test sre21/eval/enrollment sre16_major sre16/eval/enrollment sre16/eval/test; do
+        # for dset in sre24/dev/test sre24/dev/enrollment; do
+            echo $dset
             python3 local/make_system_sad.py \
                 --repo-path external_tools/silero-vad-4.0 \
                 --scp ${data}/${dset}/wav.scp \
-                --min-duration $min_duration > ${data}/${dset}/vad
+                --min-duration $min_duration \
+                --method $vad_method > ${data}/${dset}/vad
             cp -r  ${data}/${dset} ${data}/${dset}-bk # Since VAD is quite time-consuming, it is good to have a backup.
         done
     }
 
-    true && {
+    false && {
         # We may consider to use only the mixer portion of the CTS data for backen training
         # as it may be closer to the SRE data.
 
@@ -172,7 +194,7 @@ if [ ${stage} -le 7 ] && [ ${stop_stage} -ge 7 ]; then
         tools/utt2spk_to_spk2utt.pl ${data}/mx_3456_aug/utt2spk > ${data}/mx_3456_aug/spk2utt
     }
 
-    true && {
+    false && {
         # We may consider to use only the mixer portion of the CTS data for backend training
         # as it may be closer to the SRE data.
 
@@ -189,7 +211,7 @@ fi
 if [ ${stage} -le 8 ] && [ ${stop_stage} -ge 8 ]; then
 
     true && {
-    for dset in cts vox_gsmfr; do
+    for dset in cts $vox_gsmfr; do
         echo $dset
         if [ -f ${data}/${dset}/vad ] && ( [ $dset != "vox_gsmfr" ] || $compute_vad_for_voxceleb ) ;then
             echo "Using VAD info"
@@ -204,7 +226,8 @@ if [ ${stage} -le 8 ] && [ ${stop_stage} -ge 8 ]; then
     true && {
     # The below need to be improved to work for a general wav.scp. It only works for the specif format of voxceleb wav.scp
     # at the moment.
-    for dset in vox_gsmfr; do
+    for dset in $vox_gsmfr; do
+        echo "Computing total utterance duration for $vox_gsmfr"
         if $compute_total_utterance_duration; then
             # We may, for example, avoid applying VAD on VoxCeleb in which case we need this.
             # Note that the durations are estimated on the original wave file, before sox
@@ -266,7 +289,7 @@ if [ ${stage} -le 9 ] && [ ${stop_stage} -ge 9 ]; then
     echo "Stage 9, block 2"
     echo "Applying filtering based on the whole utterance duration (including non-speech parts) "
     #for dset in cts vox_gsmfr; do
-    for dset in vox_gsmfr; do
+    for dset in $vox_gsmfr; do
         n_utt_before=$( wc -l ${data}/${dset}/utt2spk | cut -f1 -d " " )
         n_spk_before=$( wc -l ${data}/${dset}/spk2utt | cut -f1 -d " " )
         python3 local/filter_utt_accd_dur.py \
@@ -288,7 +311,7 @@ if [ ${stage} -le 9 ] && [ ${stop_stage} -ge 9 ]; then
     # Similarly, following the Kaldi recipe,
     # we throw out speakers with fewer than 3 utterances.
     echo "Stage 9, block 3"
-    for dset in cts vox_gsmfr; do
+    for dset in cts $vox_gsmfr; do
         #tools/fix_data_dir.sh ${data}/${dset}
         cp ${data}/${dset}/spk2utt ${data}/${dset}/spk2utt.bak
         awk -v thr=${uttPerSpk_threshold[$dset]} '{if(NF>thr){print $0}}' ${data}/${dset}/spk2utt.bak > ${data}/${dset}/spk2utt
@@ -296,11 +319,14 @@ if [ ${stage} -le 9 ] && [ ${stop_stage} -ge 9 ]; then
         tools/fix_data_dir.sh ${data}/${dset}
     done
 
-    ./tools/combine_data.sh data/cts_vox data/cts/ data/vox_gsmfr
-    if $include_voxceleb_vad_in_train_data;then
-        cat data/cts/vad data/vox_gsmfr/vad > data/cts_vox/vad
-    else
-        cat data/cts/vad > data/cts_vox/vad
+
+    if [ $voxceleb_dir != "-" ];then
+        ./tools/combine_data.sh data/cts_vox data/cts/ data/vox_gsmfr
+        if $include_voxceleb_vad_in_train_data;then
+            cat data/cts/vad data/vox_gsmfr/vad > data/cts_vox/vad
+        else
+            cat data/cts/vad > data/cts_vox/vad
+        fi
     fi
 fi
 

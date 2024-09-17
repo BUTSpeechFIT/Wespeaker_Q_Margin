@@ -26,7 +26,7 @@ if (@ARGV != 3) {
 ($db_base, $evalset_keys, $out_dir) = @ARGV;
 
 # Handle enroll
-$out_dir_enroll = "$out_dir/sre16/eval/enroll";
+$out_dir_enroll = "$out_dir/sre16/eval/enrollment";
 if (system("mkdir -p $out_dir_enroll")) {
   die "Error making directory $out_dir_enroll";
 }
@@ -106,11 +106,11 @@ open(SPKR, ">$out_dir_test/utt2spk")
     || die "Could not open the output file $out_dir_test/utt2spk";
 open(WAV, ">$out_dir_test/wav.scp")
     || die "Could not open the output file $out_dir_test/wav.scp";
-open(TRIALS, ">$out_dir_test/trials")
+open(TRIALS, ">$out_dir_test/../trials")
     || die "Could not open the output file $out_dir_test/trials";
-open(TGL_TRIALS, ">$out_dir_test/trials_tgl")
+open(TGL_TRIALS, ">$out_dir_test/../trials_tgl")
     || die "Could not open the output file $out_dir_test/trials_tgl";
-open(YUE_TRIALS, ">$out_dir_test/trials_yue")
+open(YUE_TRIALS, ">$out_dir_test/../trials_yue")
     || die "Could not open the output file $out_dir_test/trials_yue";
 
 my $cmd2="find $db_base/data/test/ -name '*.sph' > $tmp_dir_test/sph.list";
