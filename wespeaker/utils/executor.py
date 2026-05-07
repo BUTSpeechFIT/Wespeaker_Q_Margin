@@ -27,6 +27,14 @@ def run_epoch(dataloader, epoch_iter, model, criterion, optimizer, scheduler,
     loss_meter = tnt.meter.AverageValueMeter()
     acc_meter = tnt.meter.ClassErrorMeter(accuracy=True)
 
+    # MODIFIED: Get accumulation factor
+    accum_steps = configs.get('gradient_accumulation', 1)
+    # MODIFIED: Check if we are accumulating
+    is_accumulating = accum_steps > 1
+    # MODIFIED: If accumulating, zero grad at the start of the epoch
+    if is_accumulating:
+        optimizer.zero_grad()
+
     frontend_type = configs['dataset_args'].get('frontend', 'fbank')
     for i, batch in enumerate(dataloader):
         cur_iter = (epoch - 1) * epoch_iter + i
@@ -62,19 +70,32 @@ def run_epoch(dataloader, epoch_iter, model, criterion, optimizer, scheduler,
             outputs = model.module.projection(embeds, targets)
             if isinstance(outputs, tuple):
                 outputs, loss = outputs
+            if isinstance(outputs, list):
+                loss = criterion(outputs[0], targets, outputs[1])
+                outputs = outputs[0]
             else:
                 loss = criterion(outputs, targets)
 
+            # MODIFIED: Normalize loss for accumulation to keep gradients stable
+            if is_accumulating:
+                loss = loss / accum_steps
+
         # loss, acc
-        loss_meter.add(loss.item())
+        # MODIFIED: loss_meter.add uses the normalized loss value for logging
+        loss_meter.add(loss.item() * accum_steps)
         acc_meter.add(outputs.cpu().detach().numpy(), targets.cpu().numpy())
 
-        # updata the model
-        optimizer.zero_grad()
         # scaler does nothing here if enable_amp=False
         scaler.scale(loss).backward()
-        scaler.step(optimizer)
-        scaler.update()
+
+        # MODIFIED: Only step the optimizer/scaler every 'accum_steps' batches
+        if (i + 1) % accum_steps == 0 or (i + 1) == epoch_iter:
+            scaler.step(optimizer)
+            # updata the model
+            scaler.update()
+            # MODIFIED: Zero gradients after the update, unless we break next
+            if (i + 1) != epoch_iter:
+                optimizer.zero_grad()
 
         # log
         if (i + 1) % configs['log_batch_interval'] == 0:
@@ -87,6 +108,12 @@ def run_epoch(dataloader, epoch_iter, model, criterion, optimizer, scheduler,
 
         if (i + 1) == epoch_iter:
             break
+
+    # MODIFIED: Handle case where last step accumulated but didn't perform an update
+    # The gradients would have been calculated inside the loop, so we perform the final step
+    if is_accumulating and (i + 1) % accum_steps != 0:
+        scaler.step(optimizer)
+        scaler.update()
 
     logger.info(
         tp.row(
