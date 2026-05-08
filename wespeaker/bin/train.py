@@ -34,6 +34,7 @@ from wespeaker.utils.executor import run_epoch
 from wespeaker.utils.file_utils import read_table
 from wespeaker.utils.utils import get_logger, parse_config_or_kwargs, set_seed, \
     spk2id
+import wespeaker.losses as losses
 
 
 def train(config='conf/config.yaml', **kwargs):
@@ -149,9 +150,9 @@ def train(config='conf/config.yaml', **kwargs):
         # !!!IMPORTANT!!!
         # Try to export the model by script, if fails, we should refine
         # the code to satisfy the script export requirements
-        if frontend_type == 'fbank':
-            script_model = torch.jit.script(model)
-            script_model.save(os.path.join(model_dir, 'init.zip'))
+        # if frontend_type == 'fbank': # TODO
+        #     script_model = torch.jit.script(model)
+        #     script_model.save(os.path.join(model_dir, 'init.zip'))
 
     # If specify checkpoint, load some info from checkpoint.
     # For checkpoint, frontend, speaker model, and projection layer
@@ -170,7 +171,12 @@ def train(config='conf/config.yaml', **kwargs):
     ddp_model = torch.nn.parallel.DistributedDataParallel(model)
     device = torch.device("cuda")
 
-    criterion = getattr(torch.nn, configs['loss'])(**configs['loss_args'])
+    try:
+        criterion = getattr(torch.nn, configs['loss'])(**configs['loss_args'])
+    except AttributeError:
+        loss_cfg = configs['loss_args']
+        loss_cfg.update({'num_classes': len(spk2id_dict)})
+        criterion = getattr(losses, configs['loss'])(**loss_cfg)
     if rank == 0:
         logger.info("<== Loss ==>")
         logger.info("loss criterion is: " + configs['loss'])

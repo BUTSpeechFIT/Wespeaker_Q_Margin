@@ -57,6 +57,11 @@ def get_projection(conf):
                                  t=conf.get('t', 3),
                                  lanbuda=conf.get('lanbuda', 0.7),
                                  margin_type=conf.get('margin_type', 'C'))
+    elif conf['project_type'] == 'cos_with_prior':
+        projection = CosWithPrior(conf['embed_dim'],
+                                  conf['num_class'],
+                                  scale=conf['scale'],
+                                  margin=0.0)
     else:
         projection = Linear(conf['embed_dim'], conf['num_class'])
 
@@ -483,6 +488,50 @@ class Linear(nn.Module):
     def forward(self, input, label):
         out = self.trans(input)
         return out
+
+
+class CosWithPrior(nn.Module):
+    r"""Provides scaled cosine similarity logits along with a prior:
+    Args:
+        in_features: size of each input sample
+        out_features: size of each output sample
+        scale: norm of input feature
+        margin: margin
+    """
+
+    def __init__(self, in_features, out_features, scale=32.0, margin=0.20, scale_for_margin=None):
+        super(CosWithPrior, self).__init__()
+        self.in_features = in_features
+        self.out_features = out_features
+        self.scale = scale
+        self.margin = margin
+        self.scale_for_margin = scale_for_margin
+        self.weight = nn.Parameter(torch.FloatTensor(out_features,
+                                                     in_features))
+        nn.init.xavier_uniform_(self.weight)
+
+    def update(self, margin):
+        self.margin = margin
+
+    def forward(self, input, label):
+        # ---------------- cos(theta) ---------------
+        cosine = F.linear(F.normalize(input), F.normalize(self.weight)) # (B, out_feats)
+
+        one_hot = input.new_zeros(cosine.size())
+        one_hot.scatter_(1, label.view(-1, 1).long(), 1) # (B, out_feats)
+        if self.scale_for_margin is None:
+            mu = one_hot * (-self.scale*self.margin)
+        else:
+            mu = one_hot * (-self.scale_for_margin*self.margin)
+        mu = torch.exp(mu)
+        return [self.scale*cosine, mu]
+
+    def __repr__(self):
+        return self.__class__.__name__ + '(' \
+            + 'in_features=' + str(self.in_features) \
+            + ', out_features=' + str(self.out_features) \
+            + ', scale=' + str(self.scale) \
+            + ', margin=' + str(self.margin) + ')'
 
 
 if __name__ == '__main__':
