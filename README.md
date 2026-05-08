@@ -1,4 +1,4 @@
-# WeSpeaker
+# WeSpeaker (with Q-margin support)
 
 [![License](https://img.shields.io/badge/License-Apache%202.0-brightgreen.svg)](https://opensource.org/licenses/Apache-2.0)
 [![Python-Version](https://img.shields.io/badge/Python-3.8%7C3.9-brightgreen)](https://github.com/wenet-e2e/wespeaker)
@@ -11,6 +11,9 @@
 | [**Huggingface Demo**](https://huggingface.co/spaces/wenet/wespeaker_demo)
 | [**Modelscope Demo**](https://www.modelscope.cn/studios/wenet/Speaker_Verification_in_WeSpeaker/summary)
 
+
+> This is a version of WeSpeaker implementing Q-Margin loss functions. The examples are in `examples/voxceleb/f_divergence`.
+> For more details, please see **Beyond CosFace: Analysing Sparsity-Inducing Losses in Speaker Verification**
 
 WeSpeaker mainly focuses on [**speaker embedding learning**](https://wsstriving.github.io/talk/ncmmsc_slides_shuai.pdf), with application to the speaker verification task. We support
 online feature extraction or loading pre-extracted features in kaldi-format.
