@@ -13,7 +13,8 @@
 
 
 > This is a version of WeSpeaker implementing Q-Margin loss functions. The examples are in `examples/voxceleb/f_divergence`.
-> For more details, please see **Beyond CosFace: Analysing Sparsity-Inducing Losses in Speaker Verification**
+>
+> For more details, please see **Beyond CosFace: Analysing Sparsity-Inducing Losses in Speaker Verification**.
 
 WeSpeaker mainly focuses on [**speaker embedding learning**](https://wsstriving.github.io/talk/ncmmsc_slides_shuai.pdf), with application to the speaker verification task. We support
 online feature extraction or loading pre-extracted features in kaldi-format.
